@@ -621,24 +621,37 @@
             }
             showNote(t)
         });
-        let AC = null, master, dry, rev, muted = false, audioTimer = null; const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
-        function startScheduler() { if (audioTimer || !AC || AC.state !== 'running') return; nextC = AC.currentTime + .1; nextM = AC.currentTime + 2.5; audioTimer = setInterval(sched, 200); sched() }
-        function resumeAudio() { if (!AC || muted) return; if (AC.state === 'running') { startScheduler(); return } const resume = AC.resume(); if (resume && resume.then) resume.then(startScheduler).catch(() => { }) }
-        function primeAudio() { if (!AC) return; try { const source = AC.createBufferSource(); source.buffer = AC.createBuffer(1, 1, AC.sampleRate); source.connect(AC.destination); source.start(0) } catch (e) { } }
-        function initAudio() {
-            if (AC) { primeAudio(); resumeAudio(); return } try { AC = new (window.AudioContext || window.webkitAudioContext)() } catch (e) { return } master = AC.createGain(); master.gain.setValueAtTime(0, AC.currentTime); master.gain.linearRampToValueAtTime(.6, AC.currentTime + 5); master.connect(AC.destination);
-            dry = AC.createGain(); dry.gain.value = .5; dry.connect(master); rev = AC.createConvolver(); const len = AC.sampleRate * 4.5, b = AC.createBuffer(2, len, AC.sampleRate); for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < len; i++)d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6) } rev.buffer = b; const rg = AC.createGain(); rg.gain.value = .55; rev.connect(rg); rg.connect(master);
-            primeAudio(); resumeAudio()
+        let audioCtx = null, muted = false, musicTimer = null, noteIndex = 0;
+        const melody = [261.63, 329.63, 392, 493.88, 392, 329.63, 293.66, 349.23, 440, 523.25, 440, 349.23];
+        function pianoNote(freq, when) {
+            if (!audioCtx || muted) return;
+            const gain = audioCtx.createGain(), osc = audioCtx.createOscillator(), harm = audioCtx.createOscillator();
+            const mix = audioCtx.createGain();
+            osc.type = 'sine'; harm.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, when); harm.frequency.setValueAtTime(freq * 2, when);
+            mix.gain.setValueAtTime(.0001, when); mix.gain.exponentialRampToValueAtTime(.035, when + .035); mix.gain.exponentialRampToValueAtTime(.0001, when + 2.7);
+            gain.gain.value = .52; osc.connect(gain); harm.connect(gain); gain.connect(mix); mix.connect(audioCtx.destination);
+            osc.start(when); harm.start(when); osc.stop(when + 2.8); harm.stop(when + 2.8)
         }
-        const chords = [[53, 57, 60, 64], [48, 55, 62, 64], [50, 57, 60, 65], [46, 53, 57, 62]]; let ci = 0, nextC = 0, nextM = 0;
-        function sched() { if (!AC) return; const now = AC.currentTime; while (nextC < now + 1) { pad(chords[ci % 4], nextC); ci++; nextC += 8 } while (nextM < now + 1) { if (Math.random() < .5) { const p = [72, 74, 77, 79, 81, 84, 86]; bell(p[Math.floor(Math.random() * p.length)], nextM, .055) } nextM += [.5, .75, 1, 1.5][Math.floor(Math.random() * 4)] } }
-        function pad(ch, t) { ch.forEach(m => [-5, 5].forEach(d => { const o = AC.createOscillator(), f = AC.createBiquadFilter(), g = AC.createGain(); o.type = 'triangle'; o.frequency.value = mtof(m); o.detune.value = d; f.type = 'lowpass'; f.frequency.value = 750; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.02, t + 3); g.gain.setValueAtTime(.02, t + 7.5); g.gain.linearRampToValueAtTime(0, t + 11); o.connect(f); f.connect(g); g.connect(dry); g.connect(rev); o.start(t); o.stop(t + 11.2) })) }
-        function bell(m, t, v) { const o = AC.createOscillator(), o2 = AC.createOscillator(), g = AC.createGain(), g2 = AC.createGain(); o.type = 'sine'; o2.type = 'sine'; o.frequency.value = mtof(m); o2.frequency.value = mtof(m) * 3.01; g2.gain.value = .12; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .008); g.gain.exponentialRampToValueAtTime(.0001, t + 3); o.connect(g); o2.connect(g2); g2.connect(g); g.connect(dry); g.connect(rev); o.start(t); o2.start(t); o.stop(t + 3.1); o2.stop(t + 3.1) }
-        const goButton = document.getElementById('go'); goButton.addEventListener('pointerdown', initAudio, { passive: true }); goButton.addEventListener('touchstart', initAudio, { passive: true });
-        goButton.addEventListener('click', () => { started = true; initAudio(); cv.style.transform = 'scale(1)'; const it = document.getElementById('intro'); it.style.opacity = 0; it.style.pointerEvents = 'none'; setTimeout(() => it.remove(), 2100); setTimeout(() => { if (found === 0 && !ended) toast.classList.add('show') }, 2400) });
-        document.getElementById('mute').addEventListener('click', e => { e.stopPropagation(); muted = !muted; const b = document.getElementById('mute'); b.innerHTML = muted ? ICON_OFF : ICON_ON; b.setAttribute('aria-label', muted ? 'Play music' : 'Mute music'); if (AC) { resumeAudio(); master.gain.cancelScheduledValues(AC.currentTime); master.gain.setTargetAtTime(muted ? 0 : .6, AC.currentTime, .4) } });
-        document.addEventListener('visibilitychange', () => { if (!AC) return; if (document.hidden) AC.suspend(); else resumeAudio() });
-        wrap.addEventListener('pointerdown', resumeAudio, { passive: true });
+        function startMusic() {
+            if (muted) return;
+            try {
+                if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                if (musicTimer) return;
+                musicTimer = setInterval(() => {
+                    if (!muted && audioCtx) {
+                        pianoNote(melody[noteIndex % melody.length], audioCtx.currentTime);
+                        if (noteIndex % 3 === 0) pianoNote(melody[(noteIndex + 3) % melody.length] / 2, audioCtx.currentTime + .02);
+                        noteIndex++
+                    }
+                }, 680)
+            } catch (e) { }
+        }
+        function stopMusic() { if (musicTimer) { clearInterval(musicTimer); musicTimer = null } }
+        document.getElementById('go').addEventListener('click', () => { started = true; startMusic(); cv.style.transform = 'scale(1)'; const it = document.getElementById('intro'); it.style.opacity = 0; it.style.pointerEvents = 'none'; setTimeout(() => it.remove(), 2100); setTimeout(() => { if (found === 0 && !ended) toast.classList.add('show') }, 2400) });
+        document.getElementById('mute').addEventListener('click', e => { e.stopPropagation(); muted = !muted; const b = document.getElementById('mute'); b.innerHTML = muted ? ICON_OFF : ICON_ON; b.setAttribute('aria-label', muted ? 'Play music' : 'Mute music'); if (muted) stopMusic(); else startMusic() });
+        document.addEventListener('visibilitychange', () => { if (!audioCtx) return; if (document.hidden) { stopMusic(); audioCtx.suspend() } else if (!muted) startMusic() });
         let lastW = 0, lastH = 0, rt = null; function maybeResize() { const w = wrap.clientWidth, h = window.innerHeight; if (Math.abs(w - lastW) > 2 || Math.abs(h - lastH) > 140) { lastW = w; lastH = h; resize() } else { wrap.style.height = window.innerHeight + 'px' } }
         resize(); lastW = wrap.clientWidth; lastH = window.innerHeight;
         window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(maybeResize, 150) }); window.addEventListener('orientationchange', () => { setTimeout(maybeResize, 300) });
